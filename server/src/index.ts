@@ -1,13 +1,13 @@
 import { config } from "./config.js";
 import { openDb } from "./db/index.js";
-import { seedDemoUser, seedIfEmpty } from "./db/seed.js";
+import { seedDemoUsers, seedIfEmpty } from "./db/seed.js";
 import { loadCatalog } from "./domain/catalog.js";
 import { startSimulator } from "./domain/orders.js";
 import { createApp } from "./http/app.js";
 
 const db = await openDb();
 if (await seedIfEmpty(db)) console.log("[seed] loaded 120 restaurants and 3,000 dishes");
-await seedDemoUser(db);
+await seedDemoUsers(db);
 await loadCatalog(db);
 startSimulator(db);
 

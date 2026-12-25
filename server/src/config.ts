@@ -40,14 +40,16 @@ export const config = {
   llm: {
     /** "openai" = any OpenAI-compatible chat API (Groq, Gemini, OpenRouter, Ollama…); "anthropic" = Claude. */
     provider: (process.env.LLM_PROVIDER ?? "openai") as "openai" | "anthropic",
-    baseUrl: process.env.LLM_BASE_URL ?? "https://api.groq.com/openai/v1",
+    baseUrl: process.env.LLM_BASE_URL ?? "https://generativelanguage.googleapis.com/v1beta/openai",
     apiKey: process.env.LLM_API_KEY ?? "",
-    model: process.env.LLM_MODEL ?? "llama-3.3-70b-versatile",
+    model: process.env.LLM_MODEL ?? "gemini-3.5-flash-lite",
+    /** Tried when the main model is overloaded or out of quota. */
+    fallbackModel: process.env.LLM_FALLBACK_MODEL ?? "",
     /** USD per million tokens, for the cost column in evals. */
     priceInPerM: num(process.env.LLM_PRICE_IN_PER_M, 0),
     priceOutPerM: num(process.env.LLM_PRICE_OUT_PER_M, 0),
     maxSteps: num(process.env.LLM_MAX_STEPS, 8),
-    temperature: num(process.env.LLM_TEMPERATURE, 0.2),
+    temperature: num(process.env.LLM_TEMPERATURE, 1),
   },
 };
 

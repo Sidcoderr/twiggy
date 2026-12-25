@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { config } from "../config.js";
+import { signup, updateProfile } from "../domain/users.js";
 import type { Db } from "./index.js";
 
 export async function seedIfEmpty(db: Db, dataDir = config.dataDir) {
@@ -41,17 +42,20 @@ export async function seedIfEmpty(db: Db, dataDir = config.dataDir) {
   return true;
 }
 
-/** A ready-made account for reviewers ("test logins" in the README). Disable with DEMO_USER=false. */
-export async function seedDemoUser(db: Db) {
-  if (process.env.DEMO_USER === "false") return;
-  const email = process.env.DEMO_EMAIL ?? "demo@twiggy.app";
-  const exists = await db.query(`SELECT 1 FROM users WHERE email = $1`, [email]);
-  if (exists.length) return;
-  const { signup } = await import("../domain/users.js");
-  await signup(db, {
-    email,
-    password: process.env.DEMO_PASSWORD ?? "genie-demo-2026",
-    name: "Demo",
-    profile: { diet: "veg", allergens: ["peanut"], city: "Bengaluru", address: "12 MG Road, Bengaluru", budget: 500 },
-  });
+/** Ready-made accounts for reviewers ("test logins" in the README): one per diet, each with a different allergy. */
+const DEMO_ACCOUNTS = [
+  { name: "Demo", email: "demo@twiggy.app", password: "genie-demo-2026", profile: { diet: "veg", allergens: ["peanut"], city: "Bengaluru", address: "12 MG Road, Bengaluru", budget: 500 } },
+  { name: "Jain demo", email: "jain@twiggy.app", password: "genie-demo-2026", profile: { diet: "jain", allergens: ["gluten"], city: "Bengaluru", address: "8 Church Street, Bengaluru", budget: 400 } },
+  { name: "Non-veg demo", email: "nonveg@twiggy.app", password: "genie-demo-2026", profile: { diet: "nonveg", allergens: ["shellfish"], city: "Bengaluru", address: "21 Brigade Road, Bengaluru", budget: 800 } },
+];
+
+export const demoAccounts = () => (process.env.DEMO_USER === "false" ? [] : DEMO_ACCOUNTS);
+
+/** Creates missing demo accounts, and on every boot puts back a profile that a visitor changed. */
+export async function seedDemoUsers(db: Db) {
+  for (const a of demoAccounts()) {
+    const [existing] = await db.query<{ id: string }>(`SELECT id FROM users WHERE email = $1`, [a.email]);
+    if (existing) await updateProfile(db, existing.id, a.profile);
+    else await signup(db, a);
+  }
 }

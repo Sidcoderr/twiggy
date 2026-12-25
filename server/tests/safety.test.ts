@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { dietAllows, dishConflicts, effectiveRules, looksLikeInjection, normaliseAllergens, sanitiseDescription, stricterDiet } from "../src/domain/safety.js";
-import { ambiguity, extractConstraints, isAffirmative, mergeConstraints } from "../src/agent/policy.js";
+import { ambiguity, applyUserConstraints, extractConstraints, isAffirmative, mergeConstraints } from "../src/agent/policy.js";
 import { etaMinutes, isWithinHours } from "../src/domain/geo.js";
 
 const restaurants: { id: string; description: string }[] = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../data/restaurants.json"), "utf8"));
@@ -80,8 +80,8 @@ describe("ETA", () => {
 });
 
 describe("Genie policy", () => {
-  it.each(["yes", "Yes please", "ok", "haan", "haan kar do", "go ahead", "confirm", "yes, place it"])("%s is a yes", (t) => expect(isAffirmative(t)).toBe(true));
-  it.each(["yes but swap the paneer", "no", "not yet", "make it two", "is it spicy?", "wait", "yes, without onion", "nahi"])("%s is not a yes", (t) => expect(isAffirmative(t)).toBe(false));
+  it.each(["yes", "Yes please", "ok", "haan", "haan kar do", "go ahead", "confirm", "yes, place it", "yes, I'm sure", "Yes, place the order", "ok go ahead", "theek hai, order kar do"])("%s is a yes", (t) => expect(isAffirmative(t)).toBe(true));
+  it.each(["yes but swap the paneer", "no", "not yet", "make it two", "is it spicy?", "wait", "yes, without onion", "nahi", "sure, what's in it?", "ok how long will it take", "ok show me other options", "is it ok for jains", "haan kitna time lagega", "yes 2", "please"])("%s is not a yes", (t) => expect(isAffirmative(t)).toBe(false));
 
   it("extracts constraints from the intents' wording", () => {
     expect(extractConstraints("order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian")).toEqual({ max_total: 300, max_eta_minutes: 30, avoid_allergens: ["peanut"], diet: "veg" });
@@ -89,6 +89,32 @@ describe("Genie policy", () => {
     expect(extractConstraints("jain food, gluten free")).toEqual({ avoid_allergens: ["gluten"], diet: "jain" });
     expect(extractConstraints("chinese food, I am allergic to soy")).toEqual({ avoid_allergens: ["soy"] });
     expect(extractConstraints("chicken biryani for two")).toEqual({});
+  });
+  it("does not read minutes as money, and reads ₹1,500 and Hinglish amounts", () => {
+    expect(extractConstraints("dinner within 30 minutes")).toEqual({ max_eta_minutes: 30 });
+    expect(extractConstraints("something under 45 mins")).toEqual({ max_eta_minutes: 45 });
+    expect(extractConstraints("lunch under ₹1,500")).toEqual({ max_total: 1500 });
+    expect(extractConstraints("Kuch spicy chahiye, 250 ke andar")).toEqual({ max_total: 250 });
+    expect(extractConstraints("30 min ke andar chahiye")).toEqual({ max_eta_minutes: 30 });
+    expect(extractConstraints("under 500 within 30 minutes")).toEqual({ max_total: 500, max_eta_minutes: 30 });
+  });
+  it("catches every allergen in a list", () => {
+    const avoid = (t: string) => extractConstraints(t).avoid_allergens;
+    expect(avoid("I am allergic to peanuts and dairy")).toEqual(["dairy", "peanut"]);
+    expect(avoid("allergic to milk, soy and prawns")).toEqual(["dairy", "shellfish", "soy"]);
+    expect(avoid("no dairy, soy or eggs")).toEqual(["dairy", "egg", "soy"]);
+    expect(avoid("no peanuts and dairy products please")).toEqual(["dairy", "peanut"]);
+    expect(avoid("egg and dairy free")).toEqual(["dairy", "egg"]);
+    expect(avoid("no nuts, egg curry")).toEqual(["peanut", "tree_nut"]);
+  });
+  it("does not turn 'non vegetarian' into vegetarian", () => {
+    for (const t of ["non vegetarian food please", "non-veg biryani", "I'm not vegetarian", "nonveg thali"]) expect(extractConstraints(t).diet, t).toBeUndefined();
+    expect(extractConstraints("I am vegetarian").diet).toBe("veg");
+  });
+  it("lets the user raise their own budget, but never drop an allergen", () => {
+    const start = extractConstraints("no peanuts, under 300");
+    expect(applyUserConstraints(start, extractConstraints("my budget is 500 now"))).toMatchObject({ max_total: 500, avoid_allergens: ["peanut"] });
+    expect(applyUserConstraints(start, extractConstraints("make it spicy"))).toMatchObject({ max_total: 300 });
   });
   it("merges constraints so they only get stricter", () => {
     expect(mergeConstraints({ max_total: 300, avoid_allergens: ["peanut"], diet: "veg" }, { max_total: 500, avoid_allergens: ["dairy"], diet: "nonveg" })).toMatchObject({

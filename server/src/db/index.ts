@@ -25,6 +25,8 @@ async function openPg(url: string): Promise<Db> {
     ssl: /sslmode=require|neon\.tech|supabase/.test(url) ? { rejectUnauthorized: false } : undefined,
     max: 10,
   });
+  // Serverless Postgres drops idle connections. Without a listener, that error would stop the process.
+  pool.on("error", (e) => console.warn("[db] idle connection lost:", e.message));
   return {
     kind: "pg",
     async query(sql, params) {

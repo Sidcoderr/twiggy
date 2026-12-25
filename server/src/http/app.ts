@@ -6,9 +6,10 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 import { config } from "../config.js";
 import type { Db } from "../db/index.js";
+import { demoAccounts } from "../db/seed.js";
 import { runTurn, type GenieEvent } from "../agent/genie.js";
 import { httpConnector, type McpConnector } from "../agent/mcpClient.js";
-import type { Llm } from "../agent/llm.js";
+import { LlmBusyError, type Llm } from "../agent/llm.js";
 import { addToCart, clearCart, updateCartItem, viewCart } from "../domain/cart.js";
 import { getMenu, searchRestaurants } from "../domain/catalog.js";
 import { DomainError } from "../domain/errors.js";
@@ -116,6 +117,11 @@ export function createApp({ db, connect, llm }: AppOptions) {
     setSession(res, token);
     res.json({ user: await getUser(db, userId), profile: await getProfile(db, userId), token });
   }));
+
+  /** Ready-made accounts for reviewers, shown as one-click sign-ins. Published on purpose; empty if DEMO_USER=false. */
+  app.get("/api/demo-accounts", (_req, res) => {
+    res.json({ accounts: demoAccounts().map(({ profile, ...a }) => ({ ...a, diet: profile.diet, allergens: profile.allergens, city: profile.city })) });
+  });
 
   app.post("/api/auth/logout", requireUser, h(async (req, res) => {
     if (req.token) await revokeToken(db, req.token);
@@ -225,7 +231,8 @@ export function createApp({ db, connect, llm }: AppOptions) {
       await runTurn({ db, user: req.user!, token: req.token!, message: b.message, conversationId: b.conversation_id, connect: connector, emit, llm, signal: abort.signal });
     } catch (e: any) {
       if (!abort.signal.aborted) console.error("[chat]", e);
-      emit({ type: "error", message: abort.signal.aborted ? "aborted" : String(e?.message ?? e).slice(0, 300) });
+      // Details stay in the server log; the user gets a sentence they can act on.
+      emit({ type: "error", message: e instanceof LlmBusyError ? e.message : "Something went wrong on Genie's side. Please try again." });
     } finally {
       clearInterval(heartbeat);
     }

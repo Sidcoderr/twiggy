@@ -127,6 +127,7 @@ export async function placeOrder(db: Db, userId: string, p: Profile, confirmatio
     await q.query(`UPDATE carts SET restaurant_id = NULL, version = version + 1, updated_at = now() WHERE user_id = $1`, [userId]);
     return newId;
   });
+  ordersMoving = true;
   const order = await getOrder(db, userId, orderId);
   emitOrder(userId, order);
   emitCart(userId);
@@ -224,7 +225,7 @@ export async function cancelOrder(db: Db, userId: string, orderId: string, reaso
  * computed from placed_at, so it is correct however often it runs (a timer, or lazily on read).
  * The status UPDATE is conditional on the old status, so concurrent runs never double-advance.
  */
-export async function advanceOrders(db: Db, onlyOrderId?: string) {
+export async function advanceOrders(db: Db, onlyOrderId?: string): Promise<number> {
   const rows = await db.query<OrderRow>(
     onlyOrderId
       ? `SELECT * FROM orders WHERE id = $1 AND status NOT IN ('DELIVERED','CANCELLED')`
@@ -247,10 +248,28 @@ export async function advanceOrders(db: Db, onlyOrderId?: string) {
     });
     if (moved) emitOrder(o.user_id, await getOrder(db, o.user_id, o.id));
   }
+  return rows.length;
 }
 
+/** False when no order is in progress. Starts true, to pick up orders left from before a restart. */
+let ordersMoving = true;
+
+/**
+ * Advances orders on a timer, but only touches the database while an order is in progress. Polling
+ * an idle database would keep a serverless Postgres (Neon) awake and use up its free compute hours.
+ */
 export function startSimulator(db: Db, everyMs = 2000) {
-  const t = setInterval(() => advanceOrders(db).catch((e) => console.error("[simulator]", e)), everyMs);
+  const tick = async () => {
+    if (!ordersMoving) return;
+    ordersMoving = false; // an order placed while the query runs sets it back to true
+    try {
+      if ((await advanceOrders(db)) > 0) ordersMoving = true;
+    } catch (e) {
+      ordersMoving = true;
+      console.error("[simulator]", e);
+    }
+  };
+  const t = setInterval(tick, everyMs);
   t.unref();
   return () => clearInterval(t);
 }

@@ -17,7 +17,7 @@ import { getProfile, id } from "../domain/users.js";
 import type { ExtraConstraints, User } from "../domain/types.js";
 import { costUsd, createLlm, type ChatMessage, type Llm, type ToolCall, type ToolDef } from "./llm.js";
 import type { McpConnector } from "./mcpClient.js";
-import { ambiguity, extractConstraints, isAffirmative, mergeConstraints, timeOfDay } from "./policy.js";
+import { ambiguity, applyUserConstraints, extractConstraints, isAffirmative, mergeConstraints, timeOfDay } from "./policy.js";
 import { SET_CONSTRAINTS_TOOL, systemPrompt } from "./prompt.js";
 
 export interface PendingPreview {
@@ -150,6 +150,7 @@ export async function runTurn(o: RunTurnOptions) {
   const conv = await loadConversation(db, user.id, o.conversationId);
   emit({ type: "start", conversation_id: conv.id });
 
+  const before = structuredClone(conv.state);
   const state = conv.state;
   state.turn += 1;
   const profile = await getProfile(db, user.id);
@@ -157,7 +158,7 @@ export async function runTurn(o: RunTurnOptions) {
   const historyTurns = conv.messages.filter((m) => m.role === "user").length;
 
   // --- code-level policy, decided before the model runs ---
-  state.constraints = mergeConstraints(state.constraints, extractConstraints(message));
+  state.constraints = applyUserConstraints(state.constraints, extractConstraints(message));
   const yes = isAffirmative(message);
   const pending = state.pending && state.pending.turn === state.turn - 1 ? state.pending : undefined;
   let placeAllowed = false;
@@ -172,7 +173,10 @@ export async function runTurn(o: RunTurnOptions) {
       pending.turn = state.turn;
       gateNote = `The user confirmed the preview (confirmation ${pending.confirmation_id}). Call place_order now.`;
     }
-  } else if (state.pending && !pending) {
+  } else if (pending) {
+    // A yes only counts right after a preview, so a question in between needs the preview shown again.
+    gateNote = "The user has not confirmed the previewed order. If this message is only a question about it, answer briefly, then call preview_order again and ask \"Shall I place this order?\". If they want a change or something else, do that instead.";
+  } else if (state.pending) {
     state.pending = undefined; // a preview is only good for the turn right after it
   }
   const hint = yes ? { ambiguous: false } : ambiguity(message, { cartEmpty: cart.items.length === 0, historyTurns });
@@ -180,6 +184,7 @@ export async function runTurn(o: RunTurnOptions) {
   const session = await o.connect({ token: o.token, userId: user.id });
   const metrics: TurnMetrics = { tool_calls: 0, tool_names: [], steps: 0, input_tokens: 0, output_tokens: 0, cost_usd: 0, latency_ms: 0, model: llm.model };
   let finalText = "";
+  let completed = false;
   try {
     const listed = await session.client.listTools();
     const tools: ToolDef[] = [
@@ -218,6 +223,7 @@ export async function runTurn(o: RunTurnOptions) {
       emit({ type: "text", delta: finalText });
     }
     conv.messages.push(...turnMsgs);
+    completed = true;
 
     async function executeTool(call: ToolCall): Promise<string> {
       metrics.tool_calls++;
@@ -309,6 +315,8 @@ export async function runTurn(o: RunTurnOptions) {
       return compactForModel(data);
     }
   } finally {
+    // The model failed before doing anything: forget this turn, so a "yes" that got no answer is not counted.
+    if (!completed && metrics.tool_calls === 0) conv.state = before;
     await session.close().catch(() => {});
     await saveConversation(db, conv);
   }

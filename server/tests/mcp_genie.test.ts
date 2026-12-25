@@ -116,6 +116,19 @@ describe("Genie gates", () => {
     expect(t2.tools[0].data.status).toBe("PLACED");
   });
 
+  it("answers a question about the preview without ordering, then accepts a yes to the repeated preview", async () => {
+    const u = await makeUser(db, { diet: "veg", allergens: [], city: "Bengaluru" });
+    const t1 = await chat(u, scriptedLlm(({ lastTool }) => (!lastTool ? { calls: [{ name: "add_to_cart", arguments: { dish_id: "D0001" } }] } : lastTool.name === "add_to_cart" ? { calls: [{ name: "preview_order", arguments: {} }] } : { text: "Shall I?" })), "masala dosa please");
+    // The model wrongly tries to order on "sure, …?", then repeats the preview.
+    const eager = scriptedLlm(({ lastTool }) => (!lastTool ? { calls: [{ name: "place_order", arguments: {} }] } : lastTool.name === "place_order" ? { calls: [{ name: "preview_order", arguments: {} }] } : { text: "Potato. Shall I?" }));
+    const t2 = await chat(u, eager, "sure, what's in it?", t1.conversation_id);
+    expect(t2.tools[0].data.error.code).toBe("CONFIRMATION_REQUIRED");
+    expect(eager.system[0]).toMatch(/has not confirmed the previewed order/);
+    let n = 0;
+    const t3 = await chat(u, scriptedLlm(() => (n++ ? { text: "Ordered!" } : { calls: [{ name: "place_order", arguments: {} }] })), "yes", t1.conversation_id);
+    expect(t3.tools[0].data.status).toBe("PLACED");
+  });
+
   it("asks again above ₹2,000 before ordering", async () => {
     const u = await makeUser(db, { diet: "veg", allergens: [], city: "Bengaluru", budget: 5000 });
     const t1 = await chat(u, scriptedLlm(({ lastTool }) => (!lastTool ? { calls: [{ name: "add_to_cart", arguments: { dish_id: "D0001", quantity: 7 } }] } : lastTool.name === "add_to_cart" ? { calls: [{ name: "preview_order", arguments: {} }] } : { text: "₹2,401. Place it?" })), "7 masala dosas for the office");

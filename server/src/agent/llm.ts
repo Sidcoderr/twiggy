@@ -1,5 +1,6 @@
 // Provider-neutral streaming chat with tool calling.
 // Internally messages use the OpenAI shape; the Anthropic adapter converts at the edge.
+import { setTimeout as sleep } from "node:timers/promises";
 import { config } from "../config.js";
 
 export interface ToolCall {
@@ -32,6 +33,8 @@ export interface LlmOptions {
   baseUrl: string;
   apiKey: string;
   model: string;
+  /** Used when `model` is overloaded or out of quota. */
+  fallbackModel?: string;
   temperature: number;
 }
 
@@ -69,18 +72,26 @@ async function* sse(res: Response): AsyncGenerator<any> {
   }
 }
 
-/** fetch with retries on 429/5xx (free LLM tiers rate-limit hard), honouring Retry-After. */
-async function post(url: string, init: RequestInit, tries = 5): Promise<Response> {
-  for (let i = 0; ; i++) {
+/** The provider is overloaded or out of quota. The message is safe to show to the user. */
+export class LlmBusyError extends Error {
+  constructor() {
+    super("Genie's AI service is very busy right now. Please try again in a minute.");
+  }
+}
+
+const TRIES = 3;
+const MAX_WAIT_MS = 6000;
+
+/** fetch with a few short retries on 429/5xx. Returns null when still busy, so the caller can switch model. */
+async function post(url: string, init: RequestInit): Promise<Response | null> {
+  for (let i = 1; ; i++) {
     const res = await fetch(url, init);
-    if ((res.status === 429 || res.status >= 500) && i < tries - 1) {
-      const ra = Number(res.headers.get("retry-after"));
-      const wait = Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 60_000) : Math.min(2000 * 2 ** i, 30_000);
-      await res.body?.cancel().catch(() => {});
-      await new Promise((r) => setTimeout(r, wait));
-      continue;
-    }
-    return res;
+    if (res.status !== 429 && res.status < 500) return res;
+    const retryAfter = Number(res.headers.get("retry-after")) * 1000 || 0;
+    console.warn(`[llm] HTTP ${res.status} (try ${i}/${TRIES})`);
+    await res.body?.cancel().catch(() => {});
+    if (i === TRIES || retryAfter > MAX_WAIT_MS) return null; // a longer wait would look like a frozen chat
+    await sleep(Math.max(retryAfter, 1000 * 2 ** (i - 1)), undefined, { signal: init.signal ?? undefined });
   }
 }
 
@@ -150,12 +161,15 @@ function openaiCompatible(o: LlmOptions): Llm {
         tools: tools.length ? tools.map((t) => ({ type: "function", function: t })) : undefined,
         ...extraBody,
       };
-      const res = await post(`${o.baseUrl.replace(/\/$/, "")}/chat/completions`, {
-        method: "POST",
-        headers: { "content-type": "application/json", ...(o.apiKey ? { authorization: `Bearer ${o.apiKey}` } : {}) },
-        body: JSON.stringify(body),
-        signal,
-      });
+      const send = (model: string) =>
+        post(`${o.baseUrl.replace(/\/$/, "")}/chat/completions`, {
+          method: "POST",
+          headers: { "content-type": "application/json", ...(o.apiKey ? { authorization: `Bearer ${o.apiKey}` } : {}) },
+          body: JSON.stringify({ ...body, model }),
+          signal,
+        });
+      const res = (await send(o.model)) ?? (o.fallbackModel ? await send(o.fallbackModel) : null);
+      if (!res) throw new LlmBusyError();
       await check(res);
       let text = "";
       const calls: { id: string; name: string; args: string; extra?: unknown }[] = [];
@@ -222,6 +236,7 @@ function anthropic(o: LlmOptions): Llm {
         }),
         signal,
       });
+      if (!res) throw new LlmBusyError();
       await check(res);
       let text = "";
       const blocks: Record<number, { id: string; name: string; json: string }> = {};
