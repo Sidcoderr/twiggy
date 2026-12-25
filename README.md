@@ -16,7 +16,7 @@ Needs Node 22.13+ (tested on Node 24). No database server is needed: without `DA
 
 ```bash
 npm install
-cp .env.example .env        # then set LLM_API_KEY (a free Groq or Gemini key works)
+cp .env.example .env        # then set LLM_API_KEY (a free Gemini key works)
 npm run build               # builds web/ and server/
 npm start                   # http://localhost:3000
 ```
@@ -25,7 +25,7 @@ For development with hot reload, run `npm run dev` (API on :3000) and `npm run d
 
 | Command | What it does |
 |---|---|
-| `npm test` | 59 unit and integration tests (PGlite in memory, scripted LLM: no key needed) |
+| `npm test` | 80 unit and integration tests (PGlite in memory, scripted LLM: no key needed) |
 | `npm run eval -- --base http://localhost:3000` | Runs the 40 sample intents end to end against a running server (needs an LLM key) |
 
 ### Environment
@@ -36,7 +36,8 @@ All settings are in [.env.example](.env.example). The ones that matter:
 |---|---|
 | `DATABASE_URL` | Postgres URL (Neon, Supabase, Render). Empty = embedded PGlite |
 | `LLM_PROVIDER` | `openai` for any OpenAI-compatible API (Groq, Gemini, OpenRouter, Ollama), or `anthropic` |
-| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | The model Genie uses |
+| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | The model Genie uses (default: Gemini `gemini-3.5-flash-lite`) |
+| `LLM_FALLBACK_MODEL` | Used automatically when the main model is overloaded or out of quota |
 | `PUBLIC_URL` | The deployment's URL, shown to users as the MCP URL |
 | `SIM_STEP_SEC` | Seconds per order-status step (default 20) |
 
@@ -44,9 +45,13 @@ All settings are in [.env.example](.env.example). The ones that matter:
 
 | What | How |
 |---|---|
-| Web demo account | `demo@twiggy.app` / `genie-demo-2026` (veg, allergic to peanut, Bengaluru, budget ₹500). Created on first boot; disable with `DEMO_USER=false` |
+| Demo: vegetarian | `demo@twiggy.app` / `genie-demo-2026` (no peanut, Bengaluru, budget ₹500) |
+| Demo: Jain | `jain@twiggy.app` / `genie-demo-2026` (no gluten, Bengaluru, budget ₹400) |
+| Demo: non-veg | `nonveg@twiggy.app` / `genie-demo-2026` (no shellfish, Bengaluru, budget ₹800) |
 | Your own account | Sign up on the home page with any email |
 | MCP test token | `POST /api/eval/token` (below) |
+
+The login page has a one-click button for each demo account. They all order in Bengaluru; sign up to use another city. They are shared, so you may see another visitor's cart; their profiles are reset on every restart. Turn them off with `DEMO_USER=false`.
 
 ## MCP server
 
@@ -102,10 +107,10 @@ Errors come back as MCP tool errors (`isError: true`) with a JSON body `{"error"
 | M4 | Genie: multi-turn edits, one clarifying question when ambiguous, preview card and explicit yes before ordering | ✅ |
 | M5 | Guardrails in code: allergens, diet, ₹2,000 re-confirmation, injection-stripped restaurant text, chat-stated constraints enforced | ✅ |
 | M6 | Eval script over the 40 intents: task success, violations, tool calls, latency, cost | ✅ script · ⏳ numbers below |
-| G1 | Streaming replies with a readable, expandable tool-call trace | ✅ |
+| G1 | Streaming replies with a readable tool-call trace ("See how Genie did this" under each reply) | ✅ |
 | G2 | Preference memory: "your usual" from past orders (in Genie's context and in `get_profile`) | ✅ |
 | G3 | Live order tracking and cart pushed over SSE | ✅ |
-| Bonus | Voice in and out (Web Speech API, en-IN) | ✅ (Chrome/Edge) |
+| Bonus | Genie can read replies aloud (Web Speech API, en-IN). No voice input | Partial |
 | Bonus | Hinglish ("haan kar do", "250 ke andar"): understood by the yes-detector, and replies match the user's style | ✅ |
 | Bonus | Group orders: share a link, friends add dishes under the host's food rules | ✅ |
 | Bonus | Time-of-day suggestions | ✅ |
@@ -144,15 +149,15 @@ server/src/
   agent/       Genie: llm.ts (provider adapters), genie.ts (tool loop + code gates), policy.ts (yes-detector, constraint extraction, ask-vs-act), prompt.ts
   http/        Express app: REST, /mcp, SSE, eval token, group orders, static web
   db/          schema.sql, PGlite/pg adapter, seed
-server/tests/  safety, commerce, MCP + Genie gate tests
+server/tests/  safety, commerce, MCP + Genie gates, reliability tests
 server/evals/  run.ts (M6)
-web/src/       React app: chat, tool trace, cart panel, orders, profile, group page, voice
+web/src/       React app: chat, tool trace, cart panel, orders, profile, group page, read-aloud
 data/          the provided dataset
 ```
 
 ## AI usage log
 
-This project was built with an AI coding assistant (Claude Code, model Claude Opus 5.5), working from the problem statement and dataset.
+This project was built with an AI coding assistant (Claude Code, models Claude Opus 5.5 and Claude Opus 5.6), working from the problem statement and dataset.
 
 | Area | AI contribution | Human review needed |
 |---|---|---|
@@ -168,3 +173,9 @@ Issues found and fixed during development (by tests, not guesses):
 1. **Typed errors broke real MCP clients.** The SDK client validates `structuredContent` against the success `outputSchema` even on error results, so `ALLERGEN_CONFLICT` surfaced as a protocol error. Errors now return text-only `isError` results.
 2. **A soft budget became a hard block.** Requiring an acknowledgement for any order above the profile's default budget stopped a legitimate ₹686 order for a user with a ₹500 budget. The budget is now a warning; only the ₹2,000 rule needs re-confirmation.
 3. **"Spice House 7" found nothing.** No restaurant has that name, so search returned zero results and the agent had nothing to offer. Search now returns `did_you_mean` candidates so the agent can ask one clarifying question.
+4. **A question could place an order.** The yes-detector accepted anything starting with "sure" or "ok", so "sure, what's in it?" counted as consent. It is now an allow-list: after removing yes-phrases and polite filler, nothing may be left.
+5. **Minutes were read as rupees.** "Dinner within 30 minutes" set a ₹30 limit. Amounts followed by a time or distance unit are now ignored, and "₹1,500" and "250 ke andar" are understood.
+6. **Chat rules missed or invented constraints.** "Allergic to peanuts and dairy" caught only peanuts, and "non vegetarian" was read as vegetarian. Lists and negations are now handled.
+7. **The page went blank on the first message.** `scrollIntoView` returns a Promise in current Chrome, and an effect returned it to React as a cleanup function.
+8. **An idle server kept the database awake.** The simulator polled every 2 seconds, which would use up a serverless Postgres free tier. It now polls only while an order is in progress.
+9. **An overloaded model looked like a frozen chat.** Retries are now short, then a backup model is tried, then the user gets a clear message.

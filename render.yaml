@@ -13,9 +13,17 @@ services:
       - key: LLM_PROVIDER
         value: openai
       - key: LLM_BASE_URL
-        value: https://api.groq.com/openai/v1
+        value: https://generativelanguage.googleapis.com/v1beta/openai
       - key: LLM_MODEL
-        value: llama-3.3-70b-versatile
+        value: gemini-3.5-flash-lite
+      - key: LLM_FALLBACK_MODEL
+        value: gemini-3.1-flash-lite
+      - key: LLM_TEMPERATURE
+        value: "1"
+      - key: LLM_PRICE_IN_PER_M
+        value: "0.30"
+      - key: LLM_PRICE_OUT_PER_M
+        value: "2.50"
       - key: LLM_API_KEY
         sync: false
       - key: SIM_STEP_SEC

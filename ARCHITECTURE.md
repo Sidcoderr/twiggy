@@ -18,7 +18,7 @@ flowchart LR
     BUS[(event bus)]
   end
 
-  LLM[(LLM API<br/>Groq / Gemini / OpenRouter / Claude)]
+  LLM[(LLM API<br/>Gemini by default; any OpenAI-compatible API or Claude)]
   DB[(Postgres<br/>Neon in prod · PGlite locally)]
 
   W -- cookie --> REST
@@ -43,7 +43,7 @@ The key decision: **Genie is just another MCP client.** It connects to `/mcp` wi
 |---|---|---|
 | 1. Domain rules | `server/src/domain/` | No dish with the user's allergen or outside their diet enters a cart or an order. Closed restaurants and other cities are refused. `place_order` needs a valid confirmation id. Totals above ₹2,000 need an acknowledgement. Every check runs again at order time |
 | 2. MCP contract | `server/src/mcp/server.ts` | Typed inputs (zod → JSON Schema) and outputs, per-request server bound to one user, machine-readable error codes |
-| 3. Genie gates | `server/src/agent/genie.ts`, `policy.ts` | `place_order` is only allowed after a plain "yes" to the preview shown in the previous turn. The id comes from that preview, not from the model. Above ₹2,000 a second "yes" is needed. Chat-stated constraints are extracted by rules and injected into every call |
+| 3. Genie gates | `server/src/agent/genie.ts`, `policy.ts` | `place_order` is only allowed after a plain "yes" to the preview shown in the previous turn. "Plain" is an allow-list: "sure, what's in it?" is not a yes. The id comes from that preview, not from the model. Above ₹2,000 a second "yes" is needed. Chat-stated constraints are extracted by rules and injected into every call |
 | 4. Data hygiene | `safety.ts` (`sanitiseDescription`), `prompt.ts` | Instruction-like sentences are removed from restaurant descriptions and flagged. All tool output is labelled untrusted data in the prompt |
 | 5. Prompt | `prompt.ts` | Ask-vs-act rubric, confirmation etiquette, Hinglish, style. The prompt guides the model; nothing safety-critical relies on it alone |
 
@@ -101,11 +101,11 @@ Per-user isolation: every query that touches carts, orders, confirmations or con
 - **Search** filters run in memory: the catalogue is read-only and only 3,000 rows, so it loads once and is filtered in code. That keeps it fast and identical on Postgres and PGlite. Unsafe dishes are hidden, counted and explained (`unsafe_examples`). Closed restaurants are hidden unless `include_closed`.
 - **Closed restaurants:** `is_open=false` (9 restaurants) can't be added to a cart, previewed or ordered. Checks run at add, preview and place, so a restaurant that closes mid-checkout is caught. `ENFORCE_OPEN_HOURS=true` also applies `open_hours` in IST. It is off by default so the demo works around the clock.
 - **Delivery area:** restaurants deliver only within their own city (`ENFORCE_CITY`).
-- **Lifecycle simulator:** status is a function of time since `placed_at`, one step per `SIM_STEP_SEC`. A 2-second timer advances orders and emits events; reads also advance lazily. The `UPDATE … WHERE status = <old>` is conditional, so concurrent advancers never double-step. Cancelling is allowed in `PLACED` and `ACCEPTED`.
+- **Lifecycle simulator:** status is a function of time since `placed_at`, one step per `SIM_STEP_SEC`. A 2-second timer advances orders and emits events; reads also advance lazily. The timer skips the database when no order is in progress, so a serverless Postgres can sleep. The `UPDATE … WHERE status = <old>` is conditional, so concurrent advancers never double-step. Cancelling is allowed in `PLACED` and `ACCEPTED`.
 
 ## Genie turn, step by step
 
-1. Load the conversation; extract constraints from the message by rule (`under 300`, `no peanuts`, `I am vegetarian`, `in 30 minutes`). Merge them so they **only tighten**.
+1. Load the conversation; extract constraints from the message by rule (`under 300`, `no peanuts`, `I am vegetarian`, `in 30 minutes`). Allergens and diet **only tighten**; a new budget or time limit in the user's own words replaces the old one. The model's `set_constraints` tool can only tighten.
 2. Decide the gate: is this a plain "yes" to the preview shown last turn? Is it the first or second yes of a high-value order?
 3. Connect to `/mcp` with the user's token, list the tools, and build the system prompt: profile, cart, constraints, usual orders, time of day, ambiguity hint, gate note.
 4. Tool loop (max 8 steps). Before each call, code injects the constraints (`avoid_allergens`, `max_total`, `max_eta_minutes`, `veg_only`) and enforces the gates. After each call, it streams `tool_call`, `tool_result`, `cart`, `preview` and `order` events to the browser.
@@ -124,6 +124,7 @@ Per-user isolation: every query that touches carts, orders, confirmations or con
 | Own LLM adapter (OpenAI-compatible + Anthropic) instead of an agent framework | ~200 lines I can explain; any provider via env vars; full control of the gates | No built-in tracing UI; our own SSE trace instead |
 | Rule-based constraint extraction plus an LLM `set_constraints` tool | Rules make the common cases deterministic; the tool covers phrasing the rules miss | Rules can over-match (e.g. "without nuts" blocks both nut types: safe, but strict) |
 | Injection defence by sentence stripping | Removes the payload before any model sees it; deterministic and testable | Pattern-based; a novel phrasing could pass. The real protection is that the actions an injection wants are blocked by code anyway |
+| Short retries, then a backup model (`LLM_FALLBACK_MODEL`) | Free AI tiers are often overloaded; a chat must not look frozen | The backup shares the provider, so a full provider outage still shows a "busy" message |
 | Free delivery, no taxes | Totals equal the sum of prices, as the intents' `max_total` assumes | Less realistic pricing |
 
 ## What I'd do next
