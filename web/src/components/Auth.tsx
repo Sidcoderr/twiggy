@@ -1,8 +1,17 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ALLERGENS, api, CITIES, DIET_LABEL, type Diet } from "../api";
 
+interface DemoAccount {
+  name: string;
+  email: string;
+  password: string;
+  diet: Diet;
+  allergens: string[];
+  city: string;
+}
+
 export function AuthScreen({ onDone }: { onDone: () => void }) {
-  const [mode, setMode] = useState<"login" | "signup">("signup");
+  const [mode, setMode] = useState<"login" | "signup">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
@@ -13,6 +22,23 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
   const [budget, setBudget] = useState(500);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [demos, setDemos] = useState<DemoAccount[]>([]);
+  useEffect(() => {
+    api<{ accounts: DemoAccount[] }>("/api/demo-accounts").then((r) => setDemos(r.accounts), () => {});
+  }, []);
+
+  const demoLogin = async (a: DemoAccount) => {
+    setBusy(true);
+    setError("");
+    try {
+      await api("/api/auth/login", { body: { email: a.email, password: a.password } });
+      onDone();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -35,11 +61,12 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
         <img src="/favicon.svg" alt="" width={56} height={56} />
         <h1>Twiggy Genie</h1>
         <p>Tell Genie what you feel like eating. It finds food that fits your diet, allergies and budget, shows you the cart, and orders only when you say yes.</p>
-        <ul>
-          <li>“Something spicy under ₹300 in 30 minutes, no peanuts”</li>
-          <li>“Make it two” · “Swap the paneer for something less spicy”</li>
-          <li>Also works from Claude Desktop, Cursor or any MCP client</li>
-        </ul>
+        <div className="demo-chat" aria-hidden="true">
+          <div className="demo-bubble me">Something spicy under ₹300, no peanuts</div>
+          <div className="demo-bubble">Found one that fits your diet and budget. Here's your cart. Shall I place this order?</div>
+          <div className="demo-bubble me">Swap it for something less spicy</div>
+        </div>
+        <p className="hero-note">Also works from Claude Desktop, Cursor or any MCP client.</p>
       </div>
       <form className="card auth-form" onSubmit={submit}>
         <div className="tabs">
@@ -81,6 +108,20 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
         )}
         {error && <div className="error">{error}</div>}
         <button className="primary" disabled={busy}>{busy ? "…" : mode === "signup" ? "Create account" : "Log in"}</button>
+        {mode === "login" && demos.length > 0 && (
+          <div className="demos">
+            <p>Just looking? Sign in with a demo account</p>
+            {demos.map((a) => (
+              <button type="button" key={a.email} disabled={busy} onClick={() => demoLogin(a)}>
+                <b>{DIET_LABEL[a.diet]}</b>
+                <span>no {a.allergens.join(", ").replace(/_/g, " ")}</span>
+              </button>
+            ))}
+            <p className="demo-note">
+              Demo accounts show {demos[0].city} restaurants only. For other cities, <button type="button" onClick={() => setMode("signup")}>sign up</button> with your own details.
+            </p>
+          </div>
+        )}
       </form>
     </div>
   );

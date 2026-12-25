@@ -61,7 +61,7 @@ export function GroupPage({ code }: { code: string }) {
               <ul className="menu">
                 {menu.dishes.map((d: any) => (
                   <li key={d.id}>
-                    <div><div>{d.name}</div><div className="muted tiny">{"🌶".repeat(d.spice_level) || "mild"} · {d.veg_type}</div></div>
+                    <div><div>{d.name}</div><div className="muted tiny">{d.spice_level ? `spice ${d.spice_level}/5` : "mild"} · {d.veg_type}</div></div>
                     <span>{rupees(d.price)}</span>
                     <button className="ghost small" onClick={() => add(d.id, d.name)}>Add</button>
                   </li>

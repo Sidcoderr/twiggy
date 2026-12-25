@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type Cart, type Order, type Profile, type User } from "./api";
+import { api, DIET_LABEL, type Cart, type Order, type Profile, type User } from "./api";
 import { AuthScreen } from "./components/Auth";
 import { CartPanel } from "./components/CartPanel";
 import { Chat } from "./components/Chat";
@@ -61,7 +61,10 @@ function Main({ user, profile, onProfile, onLogout }: { user: User; profile: Pro
           <span>Twiggy <b>Genie</b></span>
         </div>
         <div className="profile-pill" title="Your food rules: enforced on every order">
-          {profile.diet} · {profile.allergens.length ? `no ${profile.allergens.join(", ")}` : "no allergens"} · {profile.city} · ₹{profile.budget}
+          <span>{DIET_LABEL[profile.diet]}</span>
+          <span>{profile.allergens.length ? `No ${profile.allergens.join(", ").replace(/_/g, " ")}` : "No allergies"}</span>
+          <span>{profile.city}</span>
+          <span>₹{profile.budget} budget</span>
         </div>
         <nav>
           <button className="ghost" onClick={() => setPanel("orders")}>

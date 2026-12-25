@@ -1,40 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
-// Bonus: voice ordering with the browser's Web Speech API (speech in, speech out). en-IN copes with Hinglish.
-export function useSpeech(onFinal: (text: string) => void) {
-  const Rec: any = typeof window !== "undefined" ? (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition : undefined;
-  const supported = { in: !!Rec, out: typeof window !== "undefined" && "speechSynthesis" in window };
-  const [listening, setListening] = useState(false);
+/** Reads Genie's replies aloud with the browser's built-in speech synthesis, when the user turns it on. */
+export function useSpeech() {
+  const supported = "speechSynthesis" in window;
   const [speakOn, setSpeakOn] = useState(() => localStorage.getItem("genie.speak") === "1");
-  const recRef = useRef<any>(null);
-  const cb = useRef(onFinal);
-  cb.current = onFinal;
 
-  useEffect(() => localStorage.setItem("genie.speak", speakOn ? "1" : "0"), [speakOn]);
-
-  const toggleListen = () => {
-    if (!Rec) return;
-    if (listening) {
-      recRef.current?.stop();
-      return;
-    }
-    const rec = new Rec();
-    rec.lang = "en-IN";
-    rec.interimResults = false;
-    rec.maxAlternatives = 1;
-    rec.onresult = (e: any) => {
-      const text = e.results?.[0]?.[0]?.transcript;
-      if (text) cb.current(text);
-    };
-    rec.onend = () => setListening(false);
-    rec.onerror = () => setListening(false);
-    recRef.current = rec;
-    setListening(true);
-    rec.start();
-  };
+  useEffect(() => {
+    localStorage.setItem("genie.speak", speakOn ? "1" : "0");
+    if (!speakOn && supported) window.speechSynthesis.cancel();
+  }, [speakOn, supported]);
 
   const speak = (text: string) => {
-    if (!speakOn || !supported.out) return;
+    if (!speakOn || !supported) return;
     const clean = text.replace(/[*_`#]/g, "").replace(/₹/g, "rupees ").slice(0, 600);
     const u = new SpeechSynthesisUtterance(clean);
     u.lang = "en-IN";
@@ -42,5 +19,5 @@ export function useSpeech(onFinal: (text: string) => void) {
     window.speechSynthesis.speak(u);
   };
 
-  return { supported, listening, toggleListen, speakOn, setSpeakOn, speak };
+  return { supported, speakOn, setSpeakOn, speak };
 }

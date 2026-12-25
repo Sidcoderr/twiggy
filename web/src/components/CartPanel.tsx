@@ -30,7 +30,10 @@ export function CartPanel({ cart, onCart, onCheckout }: { cart: Cart | null; onC
         {cart?.items.length ? <button className="ghost small" onClick={clear}>Clear</button> : null}
       </div>
       {!cart || !cart.items.length ? (
-        <p className="muted">Your cart is empty. Ask Genie for something, or share a group link so friends can add dishes.</p>
+        <div className="cart-empty">
+          <b>Nothing here yet</b>
+          <p className="muted">Ask Genie for something, or share a group link so friends can add dishes.</p>
+        </div>
       ) : (
         <>
           <div className="cart-rest">
@@ -45,13 +48,13 @@ export function CartPanel({ cart, onCart, onCheckout }: { cart: Cart | null; onC
                 <div className="line-main">
                   <div>{i.name}</div>
                   <div className="muted tiny">
-                    {"🌶".repeat(Math.max(0, i.spice_level)) || "mild"} {i.allergens.length ? `· ${i.allergens.join(", ")}` : ""}
+                    {i.spice_level ? `spice ${i.spice_level}/5` : "mild"} {i.allergens.length ? `· ${i.allergens.join(", ")}` : ""}
                     {i.added_by ? ` · added by ${i.added_by}` : ""}
                   </div>
                 </div>
                 <div className="qty">
                   <button onClick={() => setQty(i.dish_id, i.quantity - 1)} aria-label="less">−</button>
-                  <span>{i.quantity}</span>
+                  <span key={i.quantity} className="bump">{i.quantity}</span>
                   <button onClick={() => setQty(i.dish_id, i.quantity + 1)} aria-label="more">+</button>
                 </div>
                 <div className="price">{rupees(i.line_total)}</div>
@@ -60,7 +63,7 @@ export function CartPanel({ cart, onCart, onCheckout }: { cart: Cart | null; onC
           </ul>
           <div className="cart-total">
             <span>Total</span>
-            <b>{rupees(cart.total)}</b>
+            <b key={cart.total} className="bump">{rupees(cart.total)}</b>
           </div>
           <div className="muted tiny">ETA about {cart.eta_minutes} min · free delivery</div>
           {cart.warnings.map((w) => <div key={w} className="warn tiny">{w}</div>)}
@@ -69,7 +72,7 @@ export function CartPanel({ cart, onCart, onCheckout }: { cart: Cart | null; onC
       )}
       {error && <div className="error">{error}</div>}
       <div className="group">
-        <button className="ghost wide" onClick={share}>👥 Start a group order</button>
+        <button className="ghost wide" onClick={share}>Start a group order</button>
         {link && (
           <div className="tiny">
             Link copied. Friends can add dishes here: <a href={link} target="_blank" rel="noreferrer">{link}</a>

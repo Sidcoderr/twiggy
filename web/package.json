@@ -15,6 +15,9 @@
     "vite": "^8.4.5"
   },
   "dependencies": {
+    "@fontsource/anek-latin": "^5.3.1",
+    "@fontsource/baloo-2": "^5.3.1",
+    "@fontsource/mukta": "^5.3.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   }
