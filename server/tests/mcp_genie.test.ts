@@ -161,4 +161,18 @@ describe("Genie gates", () => {
     await chat(u, llm, "make it two");
     expect(llm.system[0]).toMatch(/looks ambiguous/);
   });
+
+  it("tells the model to act, not ask, when only a diet, allergen or budget is given", async () => {
+    const u = await makeUser(db, { diet: "jain", allergens: ["gluten"], city: "Chennai" });
+    for (const message of ["jain food, gluten free", "no peanuts please", "under 300"]) {
+      const llm = scriptedLlm(() => ({ text: "ok" }));
+      await chat(u, llm, message);
+      expect(llm.system[0]).toMatch(/A diet, allergen or budget alone .* is enough to act on/);
+      expect(llm.system[0]).not.toMatch(/looks ambiguous/);
+    }
+    // A request with no signal at all still gets a question.
+    const vague = scriptedLlm(() => ({ text: "What are you in the mood for?" }));
+    await chat(u, vague, "something nice");
+    expect(vague.system[0]).toMatch(/looks ambiguous/);
+  });
 });

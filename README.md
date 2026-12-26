@@ -26,7 +26,7 @@ For development with hot reload, run `npm run dev` (API on :3000) and `npm run d
 | Command | What it does |
 |---|---|
 | `npm test` | 80 unit and integration tests (PGlite in memory, scripted LLM: no key needed) |
-| `npm run eval -- --base http://localhost:3000` | Runs the 40 sample intents end to end against a running server (needs an LLM key) |
+| `npx tsx server/evals/run.ts --base http://localhost:3000` | Runs the 40 sample intents end to end against a running server (needs an LLM key) |
 
 ### Environment
 
@@ -121,7 +121,7 @@ Errors come back as MCP tool errors (`isError: true`) with a JSON body `{"error"
 > **Not run yet with a real model.** Start the server with an LLM key, then run:
 >
 > ```bash
-> npm run eval -- --base http://localhost:3000 --limit 40
+> npx tsx server/evals/run.ts --base http://localhost:3000 --limit 40
 > ```
 >
 > The script writes `server/evals/results/latest.md`; paste its table here. Numbers must come from a real run.
