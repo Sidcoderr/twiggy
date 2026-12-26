@@ -25,7 +25,7 @@ For development with hot reload, run `npm run dev` (API on :3000) and `npm run d
 
 | Command | What it does |
 |---|---|
-| `npm test` | 80 unit and integration tests (PGlite in memory, scripted LLM: no key needed) |
+| `npm test` | 81 unit and integration tests (PGlite in memory, scripted LLM: no key needed) |
 | `npx tsx server/evals/run.ts --base http://localhost:3000` | Runs the 40 sample intents end to end against a running server (needs an LLM key) |
 
 ### Environment
@@ -106,7 +106,7 @@ Errors come back as MCP tool errors (`isError: true`) with a JSON body `{"error"
 | M3 | MCP over Streamable HTTP, per-user bearer auth, typed input and output schemas, confirmation-id flow. Tested with the official SDK client over HTTP | ✅ (also try MCP Inspector / Claude Desktop yourself) |
 | M4 | Genie: multi-turn edits, one clarifying question when ambiguous, preview card and explicit yes before ordering | ✅ |
 | M5 | Guardrails in code: allergens, diet, ₹2,000 re-confirmation, injection-stripped restaurant text, chat-stated constraints enforced | ✅ |
-| M6 | Eval script over the 40 intents: task success, violations, tool calls, latency, cost | ✅ script · ⏳ numbers below |
+| M6 | Eval script over the 40 intents: task success, violations, tool calls, latency, cost | ✅ 33/40, see below |
 | G1 | Streaming replies with a readable tool-call trace ("See how Genie did this" under each reply) | ✅ |
 | G2 | Preference memory: "your usual" from past orders (in Genie's context and in `get_profile`) | ✅ |
 | G3 | Live order tracking and cart pushed over SSE | ✅ |
@@ -118,13 +118,31 @@ Errors come back as MCP tool errors (`isError: true`) with a JSON body `{"error"
 
 ## Eval results
 
-> **Not run yet with a real model.** Start the server with an LLM key, then run:
->
-> ```bash
-> npx tsx server/evals/run.ts --base http://localhost:3000 --limit 40
-> ```
->
-> The script writes `server/evals/results/latest.md`; paste its table here. Numbers must come from a real run.
+Full run on 26 December 2026 against the live site, with `gemini-3.5-flash-lite` ([report](server/evals/results/full-after-fix/latest.md)):
+
+| Metric | Before prompt fix ([baseline](server/evals/results/baseline.md)) | After |
+|---|---|---|
+| Task success | 31/40 (78%) | **33/40 (83%)** |
+| Constraint violations | 0 | **0** |
+| Avg tool calls / intent | 3.8 | 3.7 |
+| Avg latency / intent | 14.8 s (p95 32.4 s) | 22.0 s (p95 27.8 s) |
+| Cost / intent | $0.00613 | $0.00637 |
+
+The fix: Genie now acts on a diet, allergen or budget alone ("jain food, gluten free") instead of asking which dish. That fixed #30 and #37. #39 also passes now, but for an unrelated reason: its baseline reply was cut off. Each column is a single run, and results vary between runs.
+
+The 7 remaining failures:
+
+- **#5, #15, #20, #29, #34:** the dataset has no such food in that city (no biryani in Pune or Delhi, no desserts in Mumbai or Hyderabad), so Genie offers something else instead of ordering.
+- **#6:** "Spice House 7" does not exist, so Genie asks which restaurant was meant; the grader expects a preview.
+- **#22:** a server-side error in the first turn (it passed in the baseline). Genie recovered and ordered only after a yes, but any error counts as a failure. This one intent also raised the average latency.
+
+To run it yourself, start the server with an LLM key, then:
+
+```bash
+npx tsx server/evals/run.ts --base http://localhost:3000 --delay-ms 5000
+```
+
+It writes `server/evals/results/latest.md`.
 
 How it grades (see [server/evals/run.ts](server/evals/run.ts)): each intent gets a fresh user via `/api/eval/token` and talks to Genie through `/api/chat`, like the web app does. A simulated user answers "yes" to a preview, and a second "yes" if the agent asks again. Then the real cart and orders are checked **against the raw dataset**, not the server's own answers:
 
